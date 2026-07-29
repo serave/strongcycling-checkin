@@ -1,0 +1,1760 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="color-scheme" content="dark">
+<title>Morning check-in</title>
+
+<!--
+  C02 Morning Check-in. One file, on purpose.
+
+  This page is opened from the rider's phone, often from a file rather than a
+  server. A file:// page is refused ES module imports and cross-origin
+  stylesheets by every browser, and Safari is where this runs, so everything
+  it needs is inline. Nothing is fetched except Intervals.icu.
+
+  The credential is entered once on the device and kept in that device's own
+  storage. It is never in this file, never in the repo, never in a log.
+
+  Visual identity, chosen by the owner 2026-07-27: the head unit chassis
+  (amber on near-black, monospaced numerals, condensed tracked-out labels)
+  with competition plate colours carrying the 1-to-5 scales, so severity reads
+  by colour before it reads by number.
+-->
+
+<style>
+/* ==========================================================================
+   TOKENS. The identity lives here and nowhere else.
+
+   inbox.md 2026-07-27 records that a second, larger-screen surface is coming
+   for planning and analysis. When it arrives this block is what it starts
+   from. Deliberately NOT extracted into a shared stylesheet yet: there is one
+   consumer, and a design system with one consumer is a guess.
+   ========================================================================== */
+:root {
+  --bg:        #0C0E0D;   /* transflective near-black, faint green bias */
+  --raise:     #121614;
+  --line:      #232A26;
+  --dim:       #79867D;
+  --fg:        #E9EEEA;
+  --accent:    #FFB020;   /* sodium amber: the one accent that does not wreck
+                             dark-adapted eyes at 6am */
+  --on-accent: #16120A;
+  --bad:       #E4572E;
+
+  /* Competition plate colours, 1 through 5. Already in a lifter's head. */
+  --p1: #3F9E5A;
+  --p2: #E5B33A;
+  --p3: #E4572E;
+  --p4: #C6373A;
+  --p5: #2F6FB5;
+
+  --num:   ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --label: "Avenir Next Condensed", "HelveticaNeue-CondensedBold", "Arial Narrow", sans-serif;
+  --body:  -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+
+  --track: 0.18em;
+  --gap:   14px;
+  --pad:   20px;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+html, body {
+  margin: 0; height: 100%;
+  background: var(--bg); color: var(--fg);
+  font-family: var(--body); font-size: 17px; line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Faint vertical rule texture, like a segment display. Decoration is one
+   line of CSS or it does not ship. */
+body {
+  background-image: repeating-linear-gradient(90deg,
+    rgba(255,176,32,.026) 0 1px, transparent 1px 4px);
+}
+
+.app {
+  min-height: 100%; max-width: 560px; margin: 0 auto;
+  padding: max(14px, env(safe-area-inset-top)) var(--pad)
+           max(20px, env(safe-area-inset-bottom));
+  display: flex; flex-direction: column;
+}
+
+.bar {
+  display: flex; justify-content: space-between; align-items: center;
+  font-family: var(--num); font-size: .68rem; color: var(--dim);
+  font-variant-numeric: tabular-nums; letter-spacing: .02em;
+  padding-bottom: 14px;
+}
+/* The check-in is being filed under a day that is not today. This has to be
+   impossible to miss and impossible to dismiss, so it lives in the bar rather
+   than in a message a tap can clear. */
+.bar .stale { color: var(--accent); font-weight: 700; }
+
+.screen { display: none; flex: 1; flex-direction: column; gap: var(--gap); }
+.screen.on { display: flex; }
+
+.lbl {
+  font-family: var(--label); text-transform: uppercase;
+  letter-spacing: var(--track); font-size: .72rem; color: var(--dim);
+}
+.q { display: flex; flex-direction: column; gap: 7px; }
+.row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+
+/* ---- typed numbers ---- */
+.field {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
+  border: 1px solid var(--line); background: transparent; padding: 10px 14px;
+}
+.field:focus-within { border-color: var(--accent); }
+.field input {
+  flex: 1; min-width: 0; background: transparent; border: 0; color: var(--fg);
+  font-family: var(--num); font-variant-numeric: tabular-nums;
+  font-size: 2.6rem; font-weight: 500; letter-spacing: -.04em; padding: 0;
+}
+.field input:focus { outline: none; }
+.field input::placeholder { color: var(--line); }
+.unit {
+  font-family: var(--label); text-transform: uppercase;
+  letter-spacing: var(--track); font-size: .68rem; color: var(--dim);
+}
+.hint { font-size: .74rem; color: var(--dim); line-height: 1.4; margin: 0; }
+
+/* ---- the 1-to-5 scales, in plate colours ---- */
+.scale { display: flex; gap: 5px; }
+.scale button {
+  flex: 1; aspect-ratio: 1; display: grid; place-items: center;
+  border: 1px solid var(--line); border-radius: 50%; background: transparent;
+  color: var(--fg); font-family: var(--num); font-size: 1rem;
+  font-variant-numeric: tabular-nums; cursor: pointer; padding: 0;
+}
+.scale button[aria-pressed="true"] { color: var(--on-accent); font-weight: 700; }
+.scale button:nth-child(1)[aria-pressed="true"] { background: var(--p1); border-color: var(--p1); }
+.scale button:nth-child(2)[aria-pressed="true"] { background: var(--p2); border-color: var(--p2); }
+.scale button:nth-child(3)[aria-pressed="true"] { background: var(--p3); border-color: var(--p3); }
+.scale button:nth-child(4)[aria-pressed="true"] { background: var(--p4); border-color: var(--p4); color: #fff; }
+.scale button:nth-child(5)[aria-pressed="true"] { background: var(--p5); border-color: var(--p5); color: #fff; }
+
+/* ---- wide choices and toggles ---- */
+.wide { display: flex; gap: 5px; }
+.wide button, .tog {
+  flex: 1; padding: 12px 6px; border: 1px solid var(--line); background: transparent;
+  color: var(--fg); font-family: var(--body); font-size: .84rem; cursor: pointer;
+}
+.wide button[aria-pressed="true"] {
+  background: var(--accent); border-color: var(--accent);
+  color: var(--on-accent); font-weight: 600;
+}
+.tog { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.tog::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--line); }
+.tog[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.tog[aria-pressed="true"]::before { background: var(--accent); }
+.toggles { display: flex; gap: 5px; }
+
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- actions ---- */
+.cta {
+  margin-top: auto; width: 100%; padding: 16px; border: 1px solid var(--accent);
+  background: var(--accent); color: var(--on-accent);
+  font-family: var(--label); text-transform: uppercase; letter-spacing: var(--track);
+  font-size: .88rem; font-weight: 700; cursor: pointer;
+}
+.cta.ghost { background: transparent; color: var(--fg); border-color: var(--line); }
+.cta[disabled] { opacity: .45; }
+.stack { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
+.stack .cta { margin-top: 0; }
+
+/* ---- the reading ---- */
+.big {
+  font-family: var(--num); font-variant-numeric: tabular-nums;
+  font-size: 3.6rem; font-weight: 500; letter-spacing: -.04em; line-height: 1;
+}
+.regime {
+  align-self: flex-start; display: inline-block;
+  font-family: var(--label); text-transform: uppercase; letter-spacing: var(--track);
+  font-size: .64rem; padding: 4px 10px; border: 1px solid var(--accent); color: var(--accent);
+}
+.regime.prior { border-style: dashed; border-color: var(--dim); color: var(--dim); }
+.verdict { font-size: .96rem; line-height: 1.45; margin: 0; }
+.verdict b { color: var(--accent); font-weight: 600; }
+.sep { height: 1px; background: var(--line); }
+.note { font-size: .74rem; color: var(--dim); line-height: 1.45; margin: 0; }
+.warn { border-left: 2px solid var(--bad); padding-left: 12px; color: var(--fg); font-size: .82rem; }
+.warn b { color: var(--bad); }
+
+.setup input[type="text"], .setup input[type="password"] {
+  width: 100%; padding: 12px 14px; background: transparent; border: 1px solid var(--line);
+  color: var(--fg); font-family: var(--num); font-size: 1rem;
+}
+.setup input:focus { outline: none; border-color: var(--accent); }
+h1 {
+  font-family: var(--label); text-transform: uppercase; letter-spacing: .06em;
+  font-size: 1.6rem; margin: 0; font-weight: 700;
+}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <div class="bar"><span id="clock">--:--</span><span id="today">---</span></div>
+  <!-- Outside every .screen, like the bar, because a storage failure has to be
+       readable from whichever screen the rider is on. Written to a message
+       node inside screen 1 it was invisible during the taps, never cleared
+       when storage recovered, and fought with Next's validation error over the
+       same element. -->
+  <p class="warn" id="storage-msg" style="display:none"></p>
+
+  <!-- ================= SETUP ================= -->
+  <section class="screen setup" id="s-setup">
+    <h1>One-time setup</h1>
+    <p class="hint">
+      Both values are at intervals.icu/settings, under Developer Settings near the
+      bottom. The athlete id starts with the letter i. They stay on this phone.
+      Do not paste them into a chat, a message, or anywhere else.
+    </p>
+    <div class="q">
+      <span class="lbl">Athlete id</span>
+      <input type="text" id="in-athlete" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="i123456">
+    </div>
+    <div class="q">
+      <span class="lbl">API key</span>
+      <input type="password" id="in-key" autocomplete="off" autocapitalize="none" spellcheck="false">
+    </div>
+    <p class="note" id="setup-msg"></p>
+    <div class="stack">
+      <button class="cta" id="b-setup">Connect and check fields</button>
+    </div>
+  </section>
+
+  <!-- ================= SCREEN 1: typed ================= -->
+  <section class="screen" id="s-1">
+    <div class="q">
+      <span class="lbl">rMSSD &middot; HRV4Training</span>
+      <div class="field">
+        <input id="in-rmssd" inputmode="decimal" enterkeyhint="next" placeholder="--">
+        <span class="unit">ms</span>
+      </div>
+      <p class="hint">The rMSSD field, not the recovery score. They are different numbers.</p>
+    </div>
+
+    <div class="q">
+      <span class="lbl">Resting HR</span>
+      <div class="field">
+        <input id="in-rhr" inputmode="decimal" enterkeyhint="done" placeholder="--">
+        <span class="unit">bpm</span>
+      </div>
+    </div>
+
+    <div class="sep"></div>
+    <div class="q">
+      <span class="lbl">Measured the usual way?</span>
+      <div class="toggles">
+        <button class="tog" id="t-protocol" aria-pressed="true">Same posture, on waking, pre-caffeine</button>
+      </div>
+      <p class="hint">If it was taken any other way it cannot be compared to your baseline, so say so.</p>
+    </div>
+
+    <p class="note" id="next-msg"></p>
+    <div class="stack">
+      <button class="cta" id="b-next">Next</button>
+      <!-- Shown only when the check-in is filed under an earlier day. Without
+           it the rider could read FILING 2026-07-28 and have no way to act on
+           it except sending the stale check-in first. -->
+      <button class="cta ghost fresh" style="display:none">Start today's instead</button>
+      <!-- On the FIRST screen, not behind a successful send. A key that stops
+           working is exactly the case where nothing succeeds, so putting the
+           escape hatch after the send left the rider with no way out. -->
+      <button class="cta ghost" id="b-forget">Forget this device</button>
+    </div>
+  </section>
+
+  <!-- ================= SCREEN 2: taps ================= -->
+  <section class="screen" id="s-2">
+    <div class="q">
+      <div class="row"><span class="lbl">Slept</span><span class="lbl" id="sleep-read">-- h</span></div>
+      <div class="wide" id="sc-sleep"></div>
+    </div>
+
+    <div class="q">
+      <span class="lbl">Bedtime</span>
+      <div class="wide" id="sc-bedtime"></div>
+    </div>
+
+    <div class="q"><span class="lbl">Soreness</span><div class="scale" id="sc-soreness"></div></div>
+    <div class="q"><span class="lbl">Fatigue</span><div class="scale" id="sc-fatigue"></div></div>
+    <div class="q"><span class="lbl">Stress</span><div class="scale" id="sc-stress"></div></div>
+
+    <div class="q">
+      <span class="lbl">Alcohol last night</span>
+      <div class="wide" id="sc-alcohol"></div>
+    </div>
+
+    <div class="toggles">
+      <!-- "Unwell", not "Ill": in this font a capital I and a lowercase L are
+           the same bare stroke, so "Ill" renders as three identical marks and
+           reads as nothing at all. Found by the owner on the first real run. -->
+      <button class="tog" id="t-ill" aria-pressed="false">Unwell</button>
+      <button class="tog" id="t-travel" aria-pressed="false">Travel</button>
+    </div>
+
+    <p class="note" id="send-msg"></p>
+    <div class="stack">
+      <button class="cta" id="b-send">Log it</button>
+      <!-- Also here, not only on screen 1. This is the screen the stale send
+           happens from, so the escape has to be on it. -->
+      <button class="cta ghost fresh" style="display:none">Start today's instead</button>
+      <button class="cta ghost" id="b-back">Back</button>
+    </div>
+  </section>
+
+  <!-- ================= SCREEN 3: the reading ================= -->
+  <section class="screen" id="s-3">
+    <span class="lbl">Your rMSSD today</span>
+    <div class="row" style="align-items:flex-end">
+      <span class="big" id="r-value">--</span>
+      <span class="unit" id="r-normal"></span>
+    </div>
+    <span class="regime" id="r-regime">&nbsp;</span>
+    <p class="verdict" id="r-verdict"></p>
+    <div class="sep"></div>
+    <p class="note" id="r-unstored"></p>
+    <p class="note" id="r-where"></p>
+    <div class="stack">
+      <button class="cta ghost" id="b-done">Done</button>
+    </div>
+  </section>
+</div>
+
+<!-- ==========================================================================
+     THE LOGIC. Pure functions, no DOM, no network.
+
+     tests/c02_checkin.test.ts lifts this exact block out of this exact file
+     and runs it in Node. There is one implementation of this arithmetic, not
+     a browser copy and a Node copy that agree until the day they do not.
+     Do not reach for the DOM in here.
+     ========================================================================== -->
+<script id="c02-logic">
+var C02 = (function () {
+  'use strict';
+
+  /** The instrument the rider types from. Never pooled with any other. */
+  var SOURCE = 'hrv4training';
+
+  /** 60-day rolling window, per source. From src/priors.ts, which cites
+   *  phases/P01.md. A published default, not our choice. */
+  var WINDOW_DAYS = 60;
+
+  /** Plain words for distance from normal. The cut points are the ordinary
+   *  reading of a normal distribution, mirroring src/policy.ts. Nothing
+   *  branches on the words: C04 reads the z-score itself. */
+  var NORMAL_BAND = 1;
+  var WELL_OUTSIDE_BAND = 2;
+
+  var ALCOHOL = ['none', '1-2', '3+'];
+  var SLEEP_CHOICES = [5, 6, 7, 8, 9];
+
+  /**
+   * Bedtime, in half-hour taps. Coarse on purpose: the rider is standing up in
+   * the dark and does not know the minute they fell asleep, and P01 wants
+   * sleep TIMING, which half an hour resolves fine.
+   *
+   * The top bucket is open, so it stores `23:30+` rather than a time the rider
+   * did not give. Anything reading this must treat a trailing `+` as "at or
+   * after", never as an exact clock time.
+   */
+  var BEDTIME_CHOICES = ['21:30', '22:00', '22:30', '23:00', '23:30+'];
+  var BEDTIME_LABELS = ['21:30', '22:00', '22:30', '23:00', 'Later'];
+
+  var DAY_MS = 86400000;
+
+  function addDays(iso, days) {
+    return new Date(Date.parse(iso + 'T00:00:00Z') + days * DAY_MS)
+      .toISOString().slice(0, 10);
+  }
+
+  /** The rider's LOCAL calendar date for an instant. Never UTC: a check-in at
+   *  6am belongs to that morning wherever they woke up. */
+  function isoDateOf(when) {
+    return new Date(when.getTime() - when.getTimezoneOffset() * 60000)
+      .toISOString().slice(0, 10);
+  }
+
+  /**
+   * A draft belongs only to the day it was written.
+   *
+   * The page gets left open overnight, and iOS restores tabs. Adopting
+   * yesterday's half-finished check-in as today's would log numbers the rider
+   * never took this morning, which is worse than losing the draft.
+   */
+  function draftIsForToday(draft, today) {
+    var a = sanitiseAnswers(answersFrom(draft));
+    return a !== null && a.date === today ? a : null;
+  }
+
+  /**
+   * The draft to restore on load, keeping its own date.
+   *
+   * Dropping every draft that was not written today contradicted the live
+   * page, which keeps an unsent check-in when the clock rolls over and says so
+   * in the bar. A failed send at 23:00 printed "your answers are kept", and a
+   * reload after midnight then deleted exactly those answers with nothing
+   * said. Both rules cannot hold, and the one that survives is the one that
+   * does not destroy the rider's work: unsent answers are restored under the
+   * day they were entered for, and the bar names that day.
+   *
+   * An EMPTY draft from another day is still dropped. It carries nothing, and
+   * keeping it would leave a stale date on screen for no reason.
+   */
+  function draftToRestore(draft, today) {
+    var a = sanitiseAnswers(answersFrom(draft));
+    if (a === null || a.date === null) return null;
+    if (a.date === today) return a;
+    return hasAnswers(a) ? a : null;
+  }
+
+  /**
+   * A draft is untrusted input, exactly like the note is.
+   *
+   * It was read back and adopted wholesale, so every boundary check on this
+   * page could be walked straight past: `{"rmssd":99999}` became a real
+   * observation and sat in the 60-day baseline, and `{}` (no rmssd at all)
+   * reached the arithmetic as `undefined` and printed "well above your
+   * normal" over a value of NaN. `file://` pages share localStorage with
+   * every other local page, so this is not only our own writes.
+   *
+   * Everything here is validated the same way the live controls validate it.
+   * Anything that fails is "not answered", never a guess.
+   */
+  function sanitiseAnswers(raw) {
+    if (raw === null || typeof raw !== 'object') return null;
+
+    var typed = function (v, range) {
+      var r = readingFromText(v === null || v === undefined ? '' : v, range[0], range[1]);
+      return r.error === null ? r.value : null;
+    };
+    var band = function (v) {
+      return typeof v === 'number' && isFinite(v) && v >= 1 && v <= 5 && v === Math.round(v)
+        ? v : null;
+    };
+    var oneOf = function (list, v) { return list.indexOf(v) !== -1 ? v : null; };
+
+    // Sleep and bedtime are checked for PLAUSIBILITY, not for membership of
+    // whatever buttons this version happens to offer. Requiring the exact
+    // choices rejects a draft written by another build of the page, and threw
+    // away perfectly good answers; the point here is to stop a value that
+    // could poison a baseline, and neither of these feeds one.
+    var clock = function (v) {
+      return typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d\+?$/.test(v) ? v : null;
+    };
+
+    return {
+      date: typeof raw.date === 'string' ? raw.date : null,
+      rmssd: typed(raw.rmssd, RMSSD_RANGE),
+      resting_hr: typed(raw.resting_hr, RHR_RANGE),
+      sleep_hours: typed(raw.sleep_hours, [1, 24]),
+      bedtime: clock(raw.bedtime),
+      soreness: band(raw.soreness),
+      fatigue: band(raw.fatigue),
+      stress: band(raw.stress),
+      alcohol: oneOf(ALCOHOL, raw.alcohol),
+      ill: raw.ill === true,
+      travel: raw.travel === true,
+      protocol_ok: raw.protocol_ok !== false,
+    };
+  }
+
+  // Wide enough for anyone's real morning, narrow enough that a typo cannot
+  // pass. rMSSD in ms, resting HR in bpm.
+  var RMSSD_RANGE = [1, 400];
+  var RHR_RANGE = [25, 140];
+
+  /**
+   * A typed reading, or an error saying why not.
+   *
+   * This is the system boundary standards.md means: a number typed at 6am on a
+   * phone. Unchecked, a stray `0` becomes a real rMSSD observation of zero and
+   * drags the rider's normal down for sixty days; a comma keypad turns "42,5"
+   * into 42 silently; and `1e999` reaches the note as "rMSSD Infinity" while
+   * the record says the reading was never given. Out of range is refused
+   * rather than stored, because a refused reading gets retyped and a wrong one
+   * is never found again.
+   */
+  function readingFromText(text, low, high) {
+    var raw = String(text === null || text === undefined ? '' : text).trim();
+    if (raw === '') return { value: null, error: null };
+
+    // A comma is a decimal point on a European keypad, but "1,234" is a
+    // thousands separator, and turning it into 1.234 puts a plausible-looking
+    // reading of one millisecond into the baseline. Accept a decimal comma
+    // only where it cannot be the other thing.
+    if (/^\d+,\d{1,2}$/.test(raw)) raw = raw.replace(',', '.');
+    if (!/^\d+(\.\d+)?$/.test(raw)) return { value: null, error: 'must be a number' };
+
+    var v = parseFloat(raw);
+    if (!isFinite(v) || v < low || v > high) {
+      return { value: null, error: 'should be between ' + low + ' and ' + high };
+    }
+    return { value: v, error: null };
+  }
+
+  /** Must match CHECKIN_MARKER in src/checkin.ts. A test pins them together. */
+  var MARKER = 'c02=';
+  var SCHEMA_VERSION = 1;
+
+  /** The canonical record. This shape is ours, not Intervals.icu's. */
+  function checkinRecord(a) {
+    return {
+      date: a.date,
+      instrument: SOURCE,
+      rmssd: a.rmssd === undefined ? null : a.rmssd,
+      resting_hr: a.resting_hr === undefined ? null : a.resting_hr,
+      sleep_hours: a.sleep_hours === undefined ? null : a.sleep_hours,
+      bedtime: a.bedtime || null,
+      soreness: a.soreness === undefined ? null : a.soreness,
+      fatigue: a.fatigue === undefined ? null : a.fatigue,
+      stress: a.stress === undefined ? null : a.stress,
+      alcohol: a.alcohol || null,
+      ill: a.ill === true,
+      travel: a.travel === true,
+      protocol_ok: a.protocol_ok !== false,
+    };
+  }
+
+  /**
+   * The record as one line in the day's note: readable half first, then the
+   * payload after the marker.
+   *
+   * Both halves earn their place. The readable half is what the rider sees in
+   * Intervals.icu's own UI, where a bare blob would be useless to them. The
+   * payload is what comes back into `data/` losslessly. Everything before the
+   * marker is ignored on the way in, so a human editing the note by hand
+   * cannot corrupt the record.
+   */
+  function encodeCheckin(a, keepText) {
+    var r = checkinRecord(a);
+    var said = [];
+    if (r.rmssd !== null) said.push('rMSSD ' + r.rmssd);
+    if (r.resting_hr !== null) said.push('resting HR ' + r.resting_hr);
+    if (r.sleep_hours !== null) {
+      said.push('slept ' + r.sleep_hours + 'h' + (r.bedtime ? ' from ' + r.bedtime : ''));
+    } else if (r.bedtime !== null) {
+      // Bedtime without hours still belongs in the readable half, or the rider
+      // sees a note that silently drops an answer they gave.
+      said.push('bed ' + r.bedtime);
+    }
+    if (r.soreness !== null) said.push('soreness ' + r.soreness);
+    if (r.fatigue !== null) said.push('fatigue ' + r.fatigue);
+    if (r.stress !== null) said.push('stress ' + r.stress);
+    if (r.alcohol !== null) said.push('alcohol ' + r.alcohol);
+    if (r.ill) said.push('ill');
+    if (r.travel) said.push('travelling');
+    if (!r.protocol_ok) said.push('OFF PROTOCOL, not comparable to the baseline');
+
+    var payload = { v: SCHEMA_VERSION, instrument: r.instrument, protocol_ok: r.protocol_ok };
+    var carry = ['rmssd', 'resting_hr', 'sleep_hours', 'bedtime', 'soreness', 'fatigue',
+                 'stress', 'alcohol'];
+    for (var i = 0; i < carry.length; i++) {
+      if (r[carry[i]] !== null) payload[carry[i]] = r[carry[i]];
+    }
+    if (r.ill) payload.ill = true;
+    if (r.travel) payload.travel = true;
+
+    // Anything the rider wrote in this note themselves goes back in front of
+    // the record, because the check-in replaces the note wholesale.
+    var kept = typeof keepText === 'string' ? keepText.trim() : '';
+
+    return (kept === '' ? '' : kept + '\n') +
+           SUMMARY_PREFIX + (said.join(', ') || 'nothing recorded') + '. ' +
+           MARKER + JSON.stringify(payload);
+  }
+
+  /**
+   * Read a record back out of a note.
+   *
+   * Mirrors decodeCheckin in src/checkin.ts, and
+   * c02_the_page_and_the_importer_read_a_record_the_same_way keeps them
+   * honest. Two decoders exist only because a file:// page cannot import one.
+   */
+  /** The braced object at or after `from`, respecting JSON strings. */
+  function bracedObjectAt(text, from) {
+    var start = text.indexOf('{', from);
+    if (start === -1) return null;
+
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+    for (var i = start; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (escaped) { escaped = false; continue; }
+      if (inString && ch === '\\') { escaped = true; continue; }
+      if (ch === '"') { inString = !inString; continue; }
+      if (inString) continue;
+      if (ch === '{') depth++;
+      else if (ch === '}' && --depth === 0) return text.slice(start, i + 1);
+    }
+    return null;
+  }
+
+  /** The text as a plain object, or null. Mirrors parsedObject in src/checkin.ts. */
+  function parsedObject(text) {
+    var parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {
+      return null;
+    }
+    if (parsed === null || typeof parsed !== 'object') return null;
+    if (Object.prototype.toString.call(parsed) === '[object Array]') return null;
+    return parsed;
+  }
+
+  /**
+   * The payload belonging to the LAST marker that actually carries one.
+   *
+   * Two human edits have to be survivable, because Intervals.icu shows this
+   * note and invites editing. Appending prose: the brace scan handles it.
+   * Typing the marker text itself ("what does c02= even mean"): every marker
+   * is tried from the last backwards, so the rider's words cannot shadow the
+   * record. Mirrors payloadAfterMarker in src/checkin.ts.
+   */
+  function findRecord(note) {
+    for (var at = note.lastIndexOf(MARKER); at !== -1; at = note.lastIndexOf(MARKER, at - 1)) {
+      var found = bracedObjectAt(note, at + MARKER.length);
+      // "Is this ours", not "is this an object". Accepting any object and
+      // rejecting it later means a human who typed `c02={}` after the record
+      // shadows a good reading, and the day decodes as no check-in. Mirrors
+      // payloadAfterMarker in src/checkin.ts.
+      var raw = found === null ? null : parsedObject(found);
+      if (raw !== null && raw.instrument === SOURCE) {
+        return { json: found, start: at, end: note.indexOf(found, at) + found.length };
+      }
+      if (at === 0) break;
+    }
+    return null;
+  }
+
+  function payloadAfterMarker(note) {
+    var found = findRecord(note);
+    return found === null ? null : found.json;
+  }
+
+  /** What our own encoder puts in front of the payload, so it can be found again. */
+  var SUMMARY_PREFIX = 'Check-in: ';
+
+  /**
+   * Whatever the rider wrote in this note that is not our record.
+   *
+   * The check-in replaces the day's note wholesale, so without this a note the
+   * rider typed in Intervals.icu that morning is destroyed the moment they log.
+   * Their own words on their own account are real data, and the page already
+   * goes to trouble (the brace scan) so that they may write around the record.
+   * Doing that while quietly deleting what they wrote would be worse than not
+   * bothering.
+   */
+  function humanTextOf(note) {
+    if (typeof note !== 'string') return '';
+    var found = findRecord(note);
+    if (found === null) return note.trim();
+
+    // Cut exactly the region we generated: our summary through the end of our
+    // payload. Everything before it and everything after it is the rider's.
+    //
+    // Cutting the whole LINE instead was tried and is worse: it also throws
+    // away anything the rider appended after the payload, which is the most
+    // likely place for them to write and a case that already had a test.
+    //
+    // The one thing this cannot recover is text inserted BETWEEN our summary
+    // and our marker, because our summary is free text and their words become
+    // indistinguishable from ours inside it. Recorded in capabilities/C10.md
+    // rather than pretended away.
+    var head = note.slice(0, found.start);
+    var summaryAt = head.lastIndexOf(SUMMARY_PREFIX);
+    var cut = summaryAt === -1 ? found.start : summaryAt;
+    return (note.slice(0, cut) + note.slice(found.end)).trim();
+  }
+
+  function decodeCheckin(date, note) {
+    if (typeof note !== 'string') return null;
+
+    var source = payloadAfterMarker(note);
+    if (source === null) return null;
+
+    var raw = parsedObject(source);
+    if (raw === null) return null;
+
+    // The instrument decides which series a reading joins, and this note is
+    // text a human can edit. A note claiming another device's name would key
+    // to that device's series and replace a real reading. The check-in only
+    // ever speaks for its own instrument. Mirrors src/checkin.ts.
+    if (raw.instrument !== SOURCE) return null;
+
+    var num = function (key) {
+      return typeof raw[key] === 'number' && isFinite(raw[key]) ? raw[key] : null;
+    };
+    var band = function (key) {
+      var v = num(key);
+      return v !== null && v >= 1 && v <= 5 ? v : null;
+    };
+
+    return {
+      date: date,
+      instrument: raw.instrument,
+      rmssd: num('rmssd'),
+      resting_hr: num('resting_hr'),
+      sleep_hours: num('sleep_hours'),
+      bedtime: typeof raw.bedtime === 'string' && raw.bedtime !== '' ? raw.bedtime : null,
+      soreness: band('soreness'),
+      fatigue: band('fatigue'),
+      stress: band('stress'),
+      alcohol: ALCOHOL.indexOf(raw.alcohol) !== -1 ? raw.alcohol : null,
+      ill: raw.ill === true,
+      travel: raw.travel === true,
+      protocol_ok: raw.protocol_ok === true,
+    };
+  }
+
+  /**
+   * The rider's own series for one metric, out of their own records.
+   *
+   * The shared `hrv` and `restingHR` columns are not reachable from here by
+   * construction: this reads nothing but check-ins the rider wrote. Whatever
+   * Oura put in the row that morning is a different instrument and stays in
+   * its own series, which is D-0002 holding without needing a rule.
+   *
+   * An off-protocol reading is left out. It measures something real, but not
+   * the same thing the rest of the baseline measures.
+   */
+  function seriesFrom(rows, metric) {
+    var out = [];
+    var want = metric || 'rmssd';
+    for (var i = 0; i < rows.length; i++) {
+      var record = decodeCheckin(rows[i].id, rows[i].comments);
+      if (record === null || record.protocol_ok !== true) continue;
+      var value = record[want];
+      if (typeof value === 'number') out.push({ date: record.date, value: value });
+    }
+    return out;
+  }
+
+  /**
+   * Mean, spread and z for one series against its own rolling window.
+   *
+   * Must stay in step with baselines() in src/analysis/hrv.ts, and
+   * c02_baseline_agrees_with_the_import_side is what enforces that. Only
+   * observed days count. Nothing fills the gaps (P01 R5).
+   */
+  function baselineFor(series, asOf, windowDays) {
+    var window = windowDays || WINDOW_DAYS;
+    var start = addDays(asOf, -(window - 1));
+
+    var rows = [];
+    for (var i = 0; i < series.length; i++) {
+      if (series[i].date >= start && series[i].date <= asOf) rows.push(series[i]);
+    }
+
+    var n = rows.length;
+    var mean = null;
+    var sd = null;
+    if (n > 0) {
+      var total = 0;
+      for (var j = 0; j < n; j++) total += rows[j].value;
+      mean = total / n;
+    }
+    if (n > 1 && mean !== null) {
+      var ss = 0;
+      for (var k = 0; k < n; k++) ss += Math.pow(rows[k].value - mean, 2);
+      sd = Math.sqrt(ss / (n - 1));
+    }
+
+    var newest = null;
+    for (var m = 0; m < n; m++) {
+      if (newest === null || rows[m].date > newest.date) newest = rows[m];
+    }
+
+    return {
+      source: SOURCE,
+      window_days: window,
+      window_start: start,
+      window_end: asOf,
+      n: n,
+      mean: mean,
+      sd: sd,
+      z: newest !== null && sd !== null && sd > 0 && mean !== null
+        ? (newest.value - mean) / sd
+        : null,
+    };
+  }
+
+  /** Round for display without pretending to precision we do not have. */
+  function show(x) { return x === null ? '--' : String(Math.round(x)); }
+
+  /**
+   * Whether the rider's own history is yet a baseline, in the words we use.
+   *
+   * `sd > 0`, not just `sd !== null`, and it matches the guard baselineFor and
+   * src/analysis/hrv.ts both use before producing a z. A spread of zero is not
+   * a calibrated baseline, and calling it one puts the confident chip on a
+   * comparison that cannot be made.
+   */
+  function regimeOf(baseline) {
+    return baseline.sd !== null && baseline.sd > 0 && baseline.n >= 2
+      ? 'calibrated to you, n=' + baseline.n
+      : 'population default';
+  }
+
+  /**
+   * The reading, in words, always carrying its regime.
+   *
+   * standards.md: "Always show which regime a number is in, population default
+   * or calibrated to this rider and on how many observations." A baseline of
+   * one day is not a baseline, and saying so is the whole approach.
+   *
+   * Three reasons there may be no comparison, and they are NOT the same
+   * sentence. Saying "no baseline yet" to a rider on day 60 because they left
+   * the field blank, or comparing an off-protocol reading to a baseline it is
+   * excluded from, are both the screen stating something false.
+   */
+  function readingInWords(baseline, value, comparable) {
+    // Not `value === null`. Anything that is not a real number lands here:
+    // null, undefined, "", NaN, Infinity. A strict null check let `undefined`
+    // through to the arithmetic, where NaN failed every comparison below and
+    // the screen announced "well above your normal" over a value of NaN.
+    if (typeof value !== 'number' || !isFinite(value)) {
+      return {
+        regime: regimeOf(baseline),
+        z: null,
+        headline: 'No rMSSD entered.',
+        detail: 'The rest of your check-in is recorded. There is no reading to ' +
+                'compare, because none was given.',
+        normal: null,
+      };
+    }
+
+    // Off protocol: a real measurement of something, but not of the same thing
+    // the baseline is made of. Comparing them is the never-blend law failing
+    // inside one instrument.
+    if (comparable === false) {
+      return {
+        regime: regimeOf(baseline),
+        z: null,
+        headline: 'Taken off protocol.',
+        detail: 'Recorded, but not compared: a reading taken a different way is ' +
+                'not measuring the same thing as the rest of your baseline.',
+        normal: null,
+      };
+    }
+
+    if (baseline.sd === null || baseline.n < 2) {
+      return {
+        regime: 'population default',
+        z: null,
+        headline: 'Day ' + baseline.n + ' of ' + baseline.window_days +
+                  ' for HRV4Training.',
+        detail: 'No baseline of your own yet, so there is nothing to compare ' +
+                'today against. It builds as you log.',
+        normal: null,
+      };
+    }
+
+    /*
+     * Every reading so far is the same number. Dividing by a spread of zero
+     * gives NaN when the value matches and Infinity when it does not, and NaN
+     * fails every "is it far from normal" comparison below, so the screen fell
+     * through to "well above your normal" for a reading that was exactly
+     * normal. Two identical typed integers in a row is an ordinary day two.
+     */
+    if (baseline.sd === 0) {
+      return {
+        regime: regimeOf(baseline),
+        z: null,
+        headline: 'No spread yet.',
+        detail: 'Every reading of yours so far is the same number, so there is ' +
+                'nothing to measure today against. It resolves as soon as they differ.',
+        normal: 'normal ' + show(baseline.mean),
+      };
+    }
+
+    var z = (value - baseline.mean) / baseline.sd;
+    var away = Math.abs(z);
+    var low = z < 0;
+    var words;
+    if (away < NORMAL_BAND) words = 'in your normal range';
+    else if (away < WELL_OUTSIDE_BAND) words = low ? 'a bit below your normal' : 'a bit above your normal';
+    else words = low ? 'well below your normal' : 'well above your normal';
+
+    return {
+      regime: 'calibrated to you, n=' + baseline.n,
+      z: z,
+      headline: 'That is ' + words + '.',
+      detail: away < NORMAL_BAND
+        ? 'Inside the usual spread for you, so not a red day.'
+        : 'Worth noticing. What it means for today is the daily call, not this screen.',
+      normal: 'normal ' + show(baseline.mean) + ' ± ' + show(baseline.sd),
+    };
+  }
+
+  /**
+   * Turn answers into what Intervals.icu will accept, using only the fields
+   * this account was found to actually have.
+   *
+   * The whole record goes in the day's note, which every account already has,
+   * so the check-in needs no setup at all. This replaced writing a field per
+   * answer: three of those would have had to be custom anyway, because a
+   * synced device owns the native column, and the rest made the rider
+   * hand-create fields before they could log anything.
+   *
+   * The three subjective fields are ALSO written natively, purely so
+   * Intervals.icu can chart them in its own UI. They are a copy for display.
+   * The note is the record, and nothing reads the copies back.
+   *
+   * Nothing here touches `hrv`, `restingHR` or `sleepSecs`. Those belong to
+   * whichever device syncs them. Never sharing them is how the never-blend law
+   * holds structurally, rather than by anyone remembering to.
+   */
+  function toWellnessPayload(a, fields, keepText) {
+    var payload = { id: a.date, comments: encodeCheckin(a, keepText) };
+    var display = fields || {};
+
+    // -1 is how this API clears a numeric field. All of null, "" and
+    // ?reset=true return 200 and are silently ignored; -1 cleared the field
+    // and a read-back confirmed it. Verified against the live account
+    // 2026-07-28, see decisions/0002.
+    //
+    // An unanswered question must CLEAR its copy rather than omit it. Omitting
+    // leaves whatever was there before, so correcting a check-in to skip an
+    // answer would leave the old number charted while the record says it was
+    // never given. -1 is a clear instruction, never a stored reading.
+    var CLEAR = -1;
+
+    // The ONLY fields this page may ever write, besides the record itself.
+    // R1 says a device-owned column is never touched; an allowlist here makes
+    // that true whatever a caller passes in, rather than trusting mapFields to
+    // have been the thing that produced it.
+    var WRITEABLE = { soreness: true, fatigue: true, stress: true };
+    var copy = function (fieldId, value) {
+      if (!fieldId || WRITEABLE[fieldId] !== true) return;
+      payload[fieldId] = (value === null || value === undefined) ? CLEAR : value;
+    };
+    copy(display.soreness, a.soreness);
+    copy(display.fatigue, a.fatigue);
+    copy(display.stress, a.stress);
+
+    // Shape kept for callers. Nothing goes unstored now: every answer is in
+    // the record, whatever fields the account happens to have.
+    return { payload: payload, unstored: [] };
+  }
+
+  /**
+   * An independent copy of the answers, for the duration of a send.
+   *
+   * The send is asynchronous and the page's answer object is replaced
+   * wholesale when the day turns (from a timer, from `visibilitychange`, from
+   * `focus`). Anything that reads the live object AFTER an await can therefore
+   * find blanks: that shipped a blank check-in as a success, cleared the
+   * native copies to -1, and deleted the draft. A caller that takes one of
+   * these first cannot be reached by any of it.
+   */
+  /**
+   * Has the rider actually put anything into this check-in?
+   *
+   * The day-turn reset uses this to decide whether it may throw the check-in
+   * away. The reset exists for a page left open with nothing in it, which is
+   * the real case ("have it ready for the morning"). A rider part-way through
+   * the taps when the clock rolls over is a different situation, and wiping
+   * them costs a morning to save a date.
+   */
+  function hasAnswers(a) {
+    if (a === null || typeof a !== 'object') return false;
+    var asked = ['rmssd', 'resting_hr', 'sleep_hours', 'bedtime', 'soreness', 'fatigue',
+                 'stress', 'alcohol'];
+    for (var i = 0; i < asked.length; i++) {
+      if (a[asked[i]] !== null && a[asked[i]] !== undefined) return true;
+    }
+    // `protocol_ok` defaults to true, so only FALSE is an answer. It counts,
+    // and counts for more than the others: it is the flag that keeps a reading
+    // out of the baseline. Silently reverting it to true and then accepting a
+    // typed rMSSD puts an off-protocol reading into the baseline as if it
+    // belonged there.
+    return a.ill === true || a.travel === true || a.protocol_ok === false;
+  }
+
+  function snapshotOf(a) {
+    var copy = {};
+    for (var k in a) if (Object.prototype.hasOwnProperty.call(a, k)) copy[k] = a[k];
+    return copy;
+  }
+
+  /** A draft survives a failed send, a locked screen, and a closed tab. */
+  function draftOf(a) { return JSON.stringify(a); }
+  function answersFrom(draft) {
+    if (!draft) return null;
+    try { return JSON.parse(draft); } catch (e) { return null; }
+  }
+
+  /**
+   * Which native fields exist to copy the subjective answers into, for display
+   * in Intervals.icu's own UI only.
+   *
+   * This used to decide where every answer was stored, and it was the most
+   * dangerous code in the page: a synced device owns `hrv`, `restingHR` and
+   * `sleepSecs`, so a wrong guess merged two instruments into one series and
+   * nothing downstream could tell. The record now carries every answer itself,
+   * so a missing field here costs a chart in someone else's UI and nothing
+   * more. Never put a reading anywhere a device also writes.
+   */
+  function mapFields(wellnessKeys) {
+    var keys = wellnessKeys || [];
+    var has = function (name) { return keys.indexOf(name) !== -1 ? name : null; };
+    return {
+      soreness: has('soreness'),
+      fatigue: has('fatigue'),
+      stress: has('stress'),
+    };
+  }
+
+  return {
+    SOURCE: SOURCE,
+    WINDOW_DAYS: WINDOW_DAYS,
+    ALCOHOL: ALCOHOL,
+    SLEEP_CHOICES: SLEEP_CHOICES,
+    BEDTIME_CHOICES: BEDTIME_CHOICES,
+    BEDTIME_LABELS: BEDTIME_LABELS,
+    MARKER: MARKER,
+    SCHEMA_VERSION: SCHEMA_VERSION,
+    RMSSD_RANGE: RMSSD_RANGE,
+    RHR_RANGE: RHR_RANGE,
+    addDays: addDays,
+    isoDateOf: isoDateOf,
+    draftIsForToday: draftIsForToday,
+    draftToRestore: draftToRestore,
+    sanitiseAnswers: sanitiseAnswers,
+    readingFromText: readingFromText,
+    checkinRecord: checkinRecord,
+    encodeCheckin: encodeCheckin,
+    decodeCheckin: decodeCheckin,
+    payloadAfterMarker: payloadAfterMarker,
+    humanTextOf: humanTextOf,
+    seriesFrom: seriesFrom,
+    baselineFor: baselineFor,
+    readingInWords: readingInWords,
+    toWellnessPayload: toWellnessPayload,
+    draftOf: draftOf,
+    snapshotOf: snapshotOf,
+    hasAnswers: hasAnswers,
+    answersFrom: answersFrom,
+    mapFields: mapFields,
+    show: show,
+  };
+})();
+</script>
+
+<!-- The wiring: screens, taps, and the one place this page talks to a network. -->
+<script>
+(function () {
+  'use strict';
+
+  var STORE = { athlete: 'c02.athlete', key: 'c02.key', fields: 'c02.fields', draft: 'c02.draft' };
+  var $ = function (id) { return document.getElementById(id); };
+
+  /*
+   * Every storage touch goes through these, READS included.
+   *
+   * Safari with "Block All Cookies" throws on `getItem`, not just `setItem`.
+   * One bare read at the top level therefore killed the whole wiring block
+   * before it could show a screen, and since every `.screen` starts hidden the
+   * rider got a blank page: no setup, no clock, no error, nothing to do. That
+   * is the worst outcome this page has and it cost one try/catch.
+   */
+  function readStore(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function writeStore(key, value) {
+    try { localStorage.setItem(key, value); return true; } catch (e) { return false; }
+  }
+  function dropStore(key) {
+    try { localStorage.removeItem(key); } catch (e) { /* ignore */ }
+  }
+
+  /**
+   * Today, recomputed every time it is asked for.
+   *
+   * Reading it once at load looks harmless and is not. The page gets left open
+   * overnight (that is what "have it ready for the morning" means), and a date
+   * captured at 22:00 sends the morning's check-in to YESTERDAY's row, where it
+   * replaces yesterday's note. One check-in destroyed, one missing, and the
+   * record carries no date of its own to notice with.
+   */
+  function todayIso() { return C02.isoDateOf(new Date()); }
+
+  function blankAnswers() {
+    return {
+      date: todayIso(),
+      rmssd: null, resting_hr: null, sleep_hours: null, bedtime: null,
+      soreness: null, fatigue: null, stress: null, alcohol: null,
+      ill: false, travel: false, protocol_ok: true,
+    };
+  }
+
+  var answers = blankAnswers();
+
+  /** True from the tap on Log it until the whole send has settled. */
+  var sendInFlight = false;
+
+  // ---- credentials: this device only ------------------------------------
+  function creds() {
+    return {
+      athlete: readStore(STORE.athlete),
+      key: readStore(STORE.key),
+    };
+  }
+
+  /** A request that never settles leaves the rider on a dead screen forever. */
+  var REQUEST_TIMEOUT_MS = 20000;
+
+  function api(path, options) {
+    var c = creds();
+    var init = options || {};
+    init.headers = init.headers || {};
+    init.headers.Authorization = 'Basic ' + btoa('API_KEY:' + c.key);
+
+    if (typeof AbortController === 'function') {
+      var ctrl = new AbortController();
+      init.signal = ctrl.signal;
+      setTimeout(function () { ctrl.abort(); }, REQUEST_TIMEOUT_MS);
+    }
+    return fetch('https://intervals.icu/api/v1' + path, init);
+  }
+
+  // ---- screens -----------------------------------------------------------
+  function show(id) {
+    var all = document.querySelectorAll('.screen');
+    for (var i = 0; i < all.length; i++) all[i].classList.remove('on');
+    $(id).classList.add('on');
+    window.scrollTo(0, 0);
+  }
+
+  /*
+   * The bar always names the day this check-in will be filed under.
+   *
+   * Since the day turning no longer throws away a part-finished check-in, that
+   * check-in keeps the date it was started for, and can be sent the next
+   * morning under yesterday. Keeping the answers is right; resolving which day
+   * silently is not. A transient message cannot do this job: the first tap
+   * clears it and the rider then writes to a day nobody told them about. This
+   * cannot be cleared, and it is visible on every screen.
+   *
+   * Separated from tick() because EVERY path that moves `answers.date` has to
+   * repaint it. Three did; only one used to. The one that mattered most was
+   * waking the phone the next morning, which is the exact moment this exists
+   * for, and it was showing last night's render.
+   */
+  function paintBar() {
+    var now = new Date();
+    $('clock').textContent =
+      String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+
+    if (answers.date === todayIso()) {
+      $('today').textContent = now.toDateString().slice(0, 10).toUpperCase();
+      $('today').className = '';
+    } else {
+      $('today').textContent = 'FILING ' + answers.date;
+      $('today').className = 'stale';
+    }
+    // The only way out of a stale date without sending it first, on every
+    // screen that can reach one.
+    var stale = answers.date !== todayIso();
+    var outs = document.querySelectorAll('.fresh');
+    for (var i = 0; i < outs.length; i++) outs[i].style.display = stale ? '' : 'none';
+  }
+
+  function tick() {
+    ensureToday();
+    paintBar();
+  }
+
+  // ---- controls ----------------------------------------------------------
+  function buildScale(host, onPick) {
+    for (var v = 1; v <= 5; v++) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = String(v);
+      b.setAttribute('aria-pressed', 'false');
+      b.dataset.value = String(v);
+      host.appendChild(b);
+    }
+    host.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      var kids = host.children;
+      for (var i = 0; i < kids.length; i++) kids[i].setAttribute('aria-pressed', 'false');
+      b.setAttribute('aria-pressed', 'true');
+      onPick(Number(b.dataset.value));
+    });
+  }
+
+  function buildChoices(host, values, labels, onPick) {
+    for (var i = 0; i < values.length; i++) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = labels[i];
+      b.setAttribute('aria-pressed', 'false');
+      b.dataset.value = String(values[i]);
+      host.appendChild(b);
+    }
+    host.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b) return;
+      var kids = host.children;
+      for (var i = 0; i < kids.length; i++) kids[i].setAttribute('aria-pressed', 'false');
+      b.setAttribute('aria-pressed', 'true');
+      onPick(b.dataset.value);
+    });
+  }
+
+  function toggle(el, onFlip) {
+    el.addEventListener('click', function () {
+      var next = el.getAttribute('aria-pressed') !== 'true';
+      el.setAttribute('aria-pressed', String(next));
+      onFlip(next);
+    });
+  }
+
+  /** Validation lives in the logic block, where the tests can reach it. */
+  function reading(el, range) {
+    return C02.readingFromText(el.value, range[0], range[1]);
+  }
+
+  // ---- setup -------------------------------------------------------------
+  $('b-setup').addEventListener('click', function () {
+    var athlete = $('in-athlete').value.trim();
+    var key = $('in-key').value.trim();
+    if (!athlete || !key) { $('setup-msg').textContent = 'Both values are needed.'; return; }
+
+    $('setup-msg').textContent = 'Connecting...';
+
+    var today = todayIso();
+    var from = C02.addDays(today, -30);
+
+    // Try the credentials BEFORE storing them. Storing first meant one typo
+    // was remembered forever: every later load skipped this screen, every send
+    // failed, and there was no way back here short of clearing site data.
+    var auth = 'Basic ' + btoa('API_KEY:' + key);
+    fetch('https://intervals.icu/api/v1/athlete/' + encodeURIComponent(athlete) +
+          '/wellness?oldest=' + from + '&newest=' + today,
+          { headers: { Authorization: auth } }).then(function (r) {
+      if (!r.ok) throw new Error(r.status + ' ' + r.statusText);
+      return r.json();
+    }).then(function (rows) {
+      writeStore(STORE.athlete, athlete);
+      writeStore(STORE.key, key);
+      // The only thing left to look up is which subjective fields exist to
+      // copy into for display. The record itself always has somewhere to go.
+      var keys = [];
+      for (var i = 0; i < (rows || []).length; i++) {
+        for (var k in rows[i]) if (keys.indexOf(k) === -1) keys.push(k);
+      }
+      writeStore(STORE.fields, JSON.stringify(C02.mapFields(keys)));
+
+      $('setup-msg').textContent = 'Connected. Nothing to set up.';
+      setTimeout(function () { show('s-1'); }, 1000);
+    }).catch(function (err) {
+      $('setup-msg').textContent =
+        'Could not reach Intervals.icu: ' + err.message +
+        '. Check the athlete id and key, then try again.';
+    });
+  });
+
+  // ---- screen 1 ----------------------------------------------------------
+  toggle($('t-protocol'), function (on) { answers.protocol_ok = on; saveDraft(); });
+
+  // The typed numbers save as they are typed, like every other answer. Saving
+  // them only on Next meant a phone that locked on screen 1 lost both.
+  ['in-rmssd', 'in-rhr'].forEach(function (id) {
+    $(id).addEventListener('input', function () {
+      var range = id === 'in-rmssd' ? C02.RMSSD_RANGE : C02.RHR_RANGE;
+      var r = reading($(id), range);
+
+      // Note the else. Without one, editing a good number into a bad one left
+      // the OLD value in `answers` while the box showed the new one, so the
+      // record and the screen disagreed about what the rider had entered.
+      // Anything not currently valid is "not answered" until it is.
+      var value = r.error === null ? r.value : null;
+      if (id === 'in-rmssd') answers.rmssd = value; else answers.resting_hr = value;
+      saveDraft();
+    });
+  });
+
+  /**
+   * The date is NOT stamped here.
+   *
+   * Stamping it on every save let the date drift away from the answers: taps
+   * made before midnight kept their values but acquired tomorrow's date. The
+   * date changes in exactly one place, `ensureToday`, and it changes by
+   * blanking, so the date and the answers can never disagree about which day
+   * they describe.
+   */
+  /**
+   * Save, and report the outcome BOTH ways.
+   *
+   * Not silent: a swallowed failure leaves an older, partial draft on disk
+   * that a later reload restores over a complete record. Not sticky either:
+   * reporting only the failure left the warning up after storage recovered,
+   * claiming answers were unsaved while they demonstrably were.
+   */
+  function saveDraft() {
+    var ok = writeStore(STORE.draft, C02.draftOf(answers));
+    var el = $('storage-msg');
+    el.textContent = ok ? '' :
+      'This browser will not let the page save a draft, so your answers are ' +
+      'only on screen until you log them.';
+    el.style.display = ok ? 'none' : '';
+  }
+
+  $('b-next').addEventListener('click', function () {
+    var r = reading($('in-rmssd'), C02.RMSSD_RANGE);
+    var h = reading($('in-rhr'), C02.RHR_RANGE);
+
+    if (r.error || h.error) {
+      $('next-msg').textContent =
+        (r.error ? 'rMSSD ' + r.error + '. ' : '') + (h.error ? 'Resting HR ' + h.error + '.' : '');
+      return;
+    }
+    $('next-msg').textContent = '';
+
+    answers.rmssd = r.value;
+    answers.resting_hr = h.value;
+    saveDraft();
+    // Last night's "Not sent." must not still be sitting on screen 2 when the
+    // rider comes back to it.
+    $('send-msg').textContent = '';
+    show('s-2');
+  });
+
+  $('b-back').addEventListener('click', function () { show('s-1'); });
+
+  // ---- screen 2 ----------------------------------------------------------
+  // Every answer saves the draft. Saving only on Next and Log it meant a phone
+  // that locked on screen 2 (which is most of the check-in) came back with
+  // nothing but the two typed numbers, while the code claimed "a draft
+  // survives a failed send, a locked screen, and a closed tab".
+  buildChoices($('sc-sleep'), C02.SLEEP_CHOICES,
+    C02.SLEEP_CHOICES.map(function (h) { return h + 'h'; }),
+    function (v) {
+      answers.sleep_hours = Number(v);
+      $('sleep-read').textContent = v + ' h';
+      saveDraft();
+    });
+  buildChoices($('sc-bedtime'), C02.BEDTIME_CHOICES, C02.BEDTIME_LABELS,
+    function (v) { answers.bedtime = v; saveDraft(); });
+  buildScale($('sc-soreness'), function (v) { answers.soreness = v; saveDraft(); });
+  buildScale($('sc-fatigue'), function (v) { answers.fatigue = v; saveDraft(); });
+  buildScale($('sc-stress'), function (v) { answers.stress = v; saveDraft(); });
+  buildChoices($('sc-alcohol'), C02.ALCOHOL, ['None', '1–2', '3+'],
+    function (v) { answers.alcohol = v; saveDraft(); });
+  toggle($('t-ill'), function (on) { answers.ill = on; saveDraft(); });
+  toggle($('t-travel'), function (on) { answers.travel = on; saveDraft(); });
+
+  /** Show a failure without letting third-party text become markup. */
+  function warn(el, lead, rest) {
+    el.textContent = '';
+    var box = document.createElement('span');
+    box.className = 'warn';
+    var b = document.createElement('b');
+    b.textContent = lead;
+    box.appendChild(b);
+    box.appendChild(document.createTextNode(' ' + rest));
+    el.appendChild(box);
+  }
+
+  $('b-send').addEventListener('click', function () {
+    var c = creds();
+    var fields = C02.answersFrom(readStore(STORE.fields)) || {};
+
+    // An empty check-in is not a check-in. Sending one writes a record that
+    // says "nothing recorded" and clears the three native fields, which is a
+    // worse day's data than not logging at all.
+    if (!C02.hasAnswers(answers)) {
+      $('send-msg').textContent = 'Nothing to log yet. Answer something first.';
+      return;
+    }
+
+    /*
+     * SNAPSHOT. Everything below reads `sending`, never the live `answers`.
+     *
+     * This is the whole fix, and two earlier attempts at it were wrong. The
+     * send is asynchronous, and `ensureToday()` replaces `answers` wholesale
+     * from a 20-second timer, from `visibilitychange` and from `focus`. So
+     * between tapping Log it and the note GET coming back, the global could be
+     * swapped for a blank object: the blanks were sent as the check-in, the
+     * three native copies were cleared to -1, the draft was deleted, and the
+     * screen said it had worked. Removing the synchronous reset from this
+     * handler did not help, because the read that mattered happened later.
+     *
+     * A copy taken here cannot be reached by any of that. It also fixes the
+     * URL and the payload naming different days, and screen 3 describing a
+     * check-in other than the one that was sent.
+     *
+     * The date is NOT restamped: the answers belong to the day they were
+     * entered for, which is what `date` already holds.
+     */
+    var sending = C02.snapshotOf(answers);
+
+    saveDraft();
+    sendInFlight = true;
+    $('b-send').disabled = true;
+    $('send-msg').textContent = 'Sending...';
+
+    var url = '/athlete/' + encodeURIComponent(c.athlete) + '/wellness/' + sending.date;
+    var couldNotReadNote = false;
+    var sent = false;
+
+    // Everything inside a promise from here. `api` can throw synchronously
+    // (btoa on a key with non-Latin1 characters), and thrown straight out of a
+    // click handler that left the button disabled with "Sending..." on screen
+    // and nothing to re-enable it.
+    Promise.resolve().then(function () {
+      // Read the day's note first, so anything the rider wrote there survives.
+      // The check-in replaces `comments` outright, and their own words on their
+      // own account are real data.
+      return api(url);
+    }).then(function (r) {
+      // A 503 is just as blind as a dropped connection. Treating only a
+      // REJECTED fetch as "could not read" meant every HTTP error silently
+      // replaced the rider's note and suppressed the warning about it.
+      if (!r.ok) throw new Error(r.status + ' ' + r.statusText);
+      return r.json();
+    }).catch(function () {
+      // Cannot read it: log the check-in anyway, that is the point. But say so,
+      // because it means we may have just replaced a note we never saw.
+      // `undefined` is the sentinel: JSON cannot produce it, so it tells a
+      // failed request apart from a 200 whose body really is `null`.
+      couldNotReadNote = true;
+      return undefined;
+    }).then(function (row) {
+      // A 200 carrying something that is not a day's row is just as blind as a
+      // 503. Checking `row !== null` short-circuited on a literal `null` body,
+      // which then inherited the already-flagged treatment without ever having
+      // been flagged: the note was replaced and nothing said so.
+      // `comments` must be absent, null, or a string. A row carrying anything
+      // else is not a row we understand, and treating it as a legitimate empty
+      // day replaced the rider's note without warning.
+      var usable = row !== undefined && row !== null &&
+        typeof row === 'object' && !Array.isArray(row) &&
+        (row.comments === null || row.comments === undefined ||
+         typeof row.comments === 'string') ? row : null;
+      if (row !== undefined && usable === null) couldNotReadNote = true;
+
+      var keep = usable === null ? '' : C02.humanTextOf(usable.comments);
+      var built = C02.toWellnessPayload(sending, fields, keep);
+
+      return api(url, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(built.payload),
+      });
+    }).then(function (r) {
+      if (!r.ok) throw new Error(r.status + ' ' + r.statusText);
+
+      // Sent. From here nothing may claim it was not: the flag is what the
+      // outer catch checks, because everything below is still inside the same
+      // chain and a throw here would otherwise print "Not sent. Your answers
+      // are kept" one line after the draft was deleted. Both false.
+      sent = true;
+      // Only if the stored draft is EXACTLY what was sent. Matching on the
+      // date alone treated "same day" as "same content", so a rider who tapped
+      // Back mid-send to correct a typo had the correction deleted by the send
+      // that knew nothing about it. Screen 2 stays live during a send, so this
+      // is an ordinary thing to do.
+      var held = readStore(STORE.draft);
+      if (held === null || held === C02.draftOf(sending)) dropStore(STORE.draft);
+      $('send-msg').textContent = 'Saved. Reading your history...';
+
+      // The read-back is for the baseline on screen 3 and is allowed to fail
+      // on its own terms. Its failure is NOT a failed send, and must never be
+      // reported as one, nor as a rider who has no baseline. The button stays
+      // disabled until this settles, or a second tap fires a second full
+      // read-modify-PUT while the rider stares at an unchanged screen.
+      return readBack(sending).catch(function () { showReading(null, sending); }).then(function () {
+        $('send-msg').textContent = '';
+        $('b-send').disabled = false;
+        sendInFlight = false;
+        if (couldNotReadNote) {
+          $('r-unstored').textContent = ($('r-unstored').textContent + ' ' +
+            'Today\'s note could not be read before saving, so anything you had ' +
+            'written there yourself may have been replaced.').trim();
+        }
+
+        // This check-in is filed. Clearing it here is what stops the bar
+        // announcing "FILING 2026-07-28" over a verdict screen that says the
+        // same date was already saved: nothing is pending any more. Screen 3
+        // reads the snapshot, so it is unaffected by this.
+        resetCheckin();
+      });
+    }).catch(function (err) {
+      $('b-send').disabled = false;
+      sendInFlight = false;
+
+      if (sent) {
+        // The check-in DID reach Intervals.icu. Whatever went wrong afterwards
+        // is about this screen, not about the record.
+        $('send-msg').textContent = '';
+        showReading(null, sending);
+        return;
+      }
+      // Trim trailing space and stop, so an aborted request does not read
+      // "aborted.." and an HTTP/2 response (empty statusText) does not read
+      // "429 . Your answers".
+      warn($('send-msg'), 'Not sent.',
+        String(err.message).replace(/[\s.]+$/, '') +
+        '. Your answers are kept, so nothing needs retyping. Try again.');
+    });
+  });
+
+  // ---- screen 3: the reading --------------------------------------------
+
+  /**
+   * Draw screen 3. `words` of null means the history could not be read.
+   *
+   * That case used to render as an empty series, which `baselineFor` turned
+   * into n=0 and the screen announced as "Day 0 of 60, no baseline of your own
+   * yet". A rider on day 200 was told they were on day one. That is inventing
+   * an observation out of a failed request, which standards.md forbids and
+   * which LEDGER.md records five lost runs to. Unknown says unknown.
+   */
+  function showReading(words, shown) {
+    // `shown` is the snapshot that was actually sent, and is REQUIRED. There
+    // is deliberately no fallback to the live `answers`: that fallback was the
+    // last remaining path from the send flow back to the shared object, and it
+    // is what made screen 3 describe a blank check-in nobody had made.
+    var a = shown;
+    $('r-value').textContent = C02.show(a.rmssd);
+
+    if (words === null) {
+      $('r-normal').textContent = '';
+      $('r-regime').textContent = 'baseline unknown';
+      $('r-regime').className = 'regime prior';
+      $('r-verdict').textContent =
+        'Your check-in is saved. Your history could not be read just now, so ' +
+        'there is nothing to compare today against on this screen. Nothing is ' +
+        'lost: it is in your record either way.';
+    } else {
+      $('r-normal').textContent = words.normal || '';
+      $('r-regime').textContent = words.regime;
+      $('r-regime').className = 'regime' + (words.z === null ? ' prior' : '');
+      $('r-verdict').textContent = words.headline + ' ' + words.detail;
+    }
+
+    $('r-unstored').textContent = a.protocol_ok === false
+      ? 'Marked off protocol, so it is recorded but left out of your baseline.'
+      : '';
+
+    // Name the day. The rider needs to be able to see, after the fact, which
+    // date this went to, especially when it is not the day they are reading it.
+    $('r-where').textContent =
+      'Saved to Intervals.icu for ' + a.date + ', not just this phone. Your other ' +
+      'HRV source is a separate series and is never averaged into this one.';
+
+    show('s-3');
+  }
+
+  function readBack(shown) {
+    var c = creds();
+    var from = C02.addDays(shown.date, -(C02.WINDOW_DAYS - 1));
+
+    return api('/athlete/' + encodeURIComponent(c.athlete) +
+               '/wellness?oldest=' + from + '&newest=' + shown.date)
+      .then(function (r) {
+        // A failed read is not an empty history. Throw, so the caller shows
+        // "unknown" instead of "you have no baseline".
+        if (!r.ok) throw new Error(r.status + ' ' + r.statusText);
+        return r.json();
+      })
+      .then(function (rows) {
+        // Nor is a 200 carrying something that is not a list of days. That
+        // also reached the arithmetic as an empty series and announced
+        // "Day 0 of 60" to a rider with months of history.
+        if (Object.prototype.toString.call(rows) !== '[object Array]') {
+          throw new Error('unexpected response shape');
+        }
+        return rows;
+      })
+      .then(function (rows) {
+        // Built from the rider's own check-ins only. Whatever a device wrote
+        // into the shared columns those mornings is a different instrument and
+        // never reaches this series.
+        var series = C02.seriesFrom(rows || [], 'rmssd');
+        var baseline = C02.baselineFor(series, shown.date, C02.WINDOW_DAYS);
+        showReading(
+          C02.readingInWords(baseline, shown.rmssd, shown.protocol_ok !== false),
+          shown,
+        );
+      });
+  }
+
+  // Done means this check-in is finished, so the next one starts clean
+  // whatever the date is. This is the deliberate reset; the clock-driven one
+  // deliberately refuses to throw away unsent work.
+  $('b-done').addEventListener('click', function () { resetCheckin(); show('s-1'); });
+
+  var freshButtons = document.querySelectorAll('.fresh');
+  for (var f = 0; f < freshButtons.length; f++) {
+    freshButtons[f].addEventListener('click', function () {
+      // Refused during a send. It cannot cancel one, so offering to "discard"
+      // a check-in that is already on its way promised something the page
+      // does not do: the send landed anyway and dropped the rider on screen 3
+      // showing the check-in they had just been told was discarded.
+      if (sendInFlight) {
+        $('send-msg').textContent = 'Still sending. Wait for that to finish first.';
+        return;
+      }
+      if (!window.confirm('Discard the check-in filed under ' + answers.date +
+                          ' and start today?')) return;
+      resetCheckin();
+      $('next-msg').textContent = '';
+      show('s-1');
+    });
+  }
+
+  // Coming back to a backgrounded tab is the most likely moment for the day to
+  // have turned, and the one the 20-second tick can miss on a sleeping device.
+  // These call tick(), not ensureToday(): the bar has to be repainted here or
+  // the rider unlocks the phone to last night's date and taps Log it.
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) tick();
+  });
+  window.addEventListener('focus', tick);
+
+  // ---- start -------------------------------------------------------------
+
+  /**
+   * Put a restored draft back on the screen.
+   *
+   * Restoring answers into memory but leaving the controls blank is worse than
+   * not restoring at all: the rider re-taps what is already recorded and the
+   * second tap looks like a correction.
+   */
+  function paint() {
+    // Always reflects `answers`, including clearing. Painting only non-null
+    // values means a reset cannot actually reset: yesterday's taps stay lit on
+    // screen while `answers` says otherwise.
+    $('in-rmssd').value = answers.rmssd === null ? '' : String(answers.rmssd);
+    $('in-rhr').value = answers.resting_hr === null ? '' : String(answers.resting_hr);
+    $('t-protocol').setAttribute('aria-pressed', String(answers.protocol_ok !== false));
+    $('t-ill').setAttribute('aria-pressed', String(answers.ill === true));
+    $('t-travel').setAttribute('aria-pressed', String(answers.travel === true));
+    $('sleep-read').textContent = answers.sleep_hours === null
+      ? '-- h' : answers.sleep_hours + ' h';
+    $('next-msg').textContent = '';
+    $('send-msg').textContent = '';
+
+    var pick = function (host, value) {
+      var kids = host.children;
+      for (var i = 0; i < kids.length; i++) {
+        kids[i].setAttribute('aria-pressed',
+          String(value !== null && value !== undefined && kids[i].dataset.value === String(value)));
+      }
+    };
+    pick($('sc-soreness'), answers.soreness);
+    pick($('sc-fatigue'), answers.fatigue);
+    pick($('sc-stress'), answers.stress);
+    pick($('sc-alcohol'), answers.alcohol);
+    pick($('sc-bedtime'), answers.bedtime);
+    pick($('sc-sleep'), answers.sleep_hours);
+  }
+
+  /**
+   * Start a fresh check-in when the calendar day turns under an open page.
+   *
+   * `answers` was built once at load and never rebuilt, so a tab left open
+   * (which is exactly what "have it ready for the morning" means) carried
+   * yesterday's soreness, fatigue and alcohol into today's record, still lit
+   * on screen. Fixing the DATE alone was not enough: the answers were stale
+   * too. `draftIsForToday` only guards a reload, never a live page.
+   */
+  /** Start a clean check-in for today. Only ever called deliberately. */
+  function resetCheckin() {
+    answers = blankAnswers();
+    dropStore(STORE.draft);
+    paint();
+    paintBar(); // moves answers.date, so it must repaint the bar
+  }
+
+  function ensureToday() {
+    if (answers.date === todayIso()) return false;
+
+    // Never swap the state out from under a send. The send reads a snapshot,
+    // so the record itself is safe either way, but blanking here made the
+    // failure message ("your answers are kept") a lie and deleted a draft
+    // belonging to a different day.
+    if (sendInFlight) return false;
+
+    // Never destroy work the rider has done and not yet sent. Keep the
+    // answers, keep the day they were started for, and say which day that is
+    // so nothing is silently misfiled. See hasAnswers.
+    if (C02.hasAnswers(answers)) return false;
+
+    resetCheckin();
+    return true;
+  }
+
+  /*
+   * There is deliberately no transient "the date changed" message any more.
+   *
+   * It was written to `send-msg` and destroyed the "Not sent." warning; moved
+   * to `next-msg` it destroyed the reason Next had just refused; and either
+   * way it was rewritten on every 20-second tick, so it could never be read
+   * alongside anything else. The bar carries this fact instead: it cannot be
+   * clobbered, cannot be cleared by a tap, and is visible from every screen,
+   * with the "Start today's instead" buttons next to it as the way to act.
+   */
+
+  // A draft keeps its own day. Yesterday's half-finished check-in is never
+  // adopted AS today's, but it is not thrown away either: it comes back under
+  // the date it was entered for, and the bar says so. See draftToRestore.
+  var raw = readStore(STORE.draft);
+  var restored = C02.draftToRestore(raw, todayIso());
+  if (restored) {
+    answers = restored;
+    paint();
+  } else if (raw) {
+    dropStore(STORE.draft);
+  }
+
+  // Painted LAST, after the draft has settled `answers`. It is safe either way
+  // today, because a restored draft is always today's, but the bar is derived
+  // state and derived state is painted after the thing it derives from. The
+  // previous ordering was the shape of the bug round eight found.
+  tick();
+  setInterval(tick, 20000);
+
+  // A way back to setup. Without one, a key that stops working (rotated,
+  // mistyped before it was checked) left the rider with no route to fix it
+  // except clearing browser data.
+  $('b-forget').addEventListener('click', function () {
+    if (!window.confirm('Forget the athlete id and key on this device?')) return;
+    dropStore(STORE.athlete);
+    dropStore(STORE.key);
+    dropStore(STORE.fields);
+    // The draft and the in-memory answers go too. Leaving them meant the next
+    // athlete set up on this device inherited a reading they never entered,
+    // and the very next Log it wrote it to THEIR account.
+    dropStore(STORE.draft);
+    answers = blankAnswers();
+    paint();
+    paintBar();
+    $('in-athlete').value = '';
+    $('in-key').value = '';
+    $('setup-msg').textContent = '';
+    show('s-setup');
+  });
+
+  show(creds().athlete && creds().key ? 's-1' : 's-setup');
+})();
+</script>
+</body>
+</html>
